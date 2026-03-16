@@ -44,25 +44,147 @@ export class ShapeDetector {
    *
    * TODO: Implement shape detection algorithm here
    */
-  async detectShapes(imageData: ImageData): Promise<DetectionResult> {
-    const startTime = performance.now();
+ async detectShapes(imageData: ImageData): Promise<DetectionResult> {
+  const startTime = performance.now();
 
-    // TODO: Implement shape detection algorithm
-    const shapes: DetectedShape[] = [];
+  const width = imageData.width;
+  const height = imageData.height;
+  const data = imageData.data;
 
-    // Placeholder implementation
-    console.log("Shape detection not implemented yet");
-    console.log("Image dimensions:", imageData.width, "x", imageData.height);
+  const binary = new Uint8Array(width * height);
 
-    const processingTime = performance.now() - startTime;
+  // Step 1: Threshold image
+  for (let i = 0; i < width * height; i++) {
+    const r = data[i * 4];
+    const g = data[i * 4 + 1];
+    const b = data[i * 4 + 2];
+
+    const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    binary[i] = gray < 128 ? 1 : 0;
+  }
+
+  const visited = new Uint8Array(width * height);
+  const shapes: DetectedShape[] = [];
+
+  const dirs = [
+    [1,0],[-1,0],[0,1],[0,-1],
+    [1,1],[1,-1],[-1,1],[-1,-1]
+  ];
+
+  function bfs(x:number,y:number){
+    const q=[[x,y]];
+    const pixels:Point[]=[];
+
+    visited[y*width+x]=1;
+
+    while(q.length){
+      const [cx,cy]=q.shift()!;
+      pixels.push({x:cx,y:cy});
+
+      for(const [dx,dy] of dirs){
+        const nx=cx+dx;
+        const ny=cy+dy;
+
+        if(nx>=0 && ny>=0 && nx<width && ny<height){
+          const idx=ny*width+nx;
+
+          if(!visited[idx] && binary[idx]){
+            visited[idx]=1;
+            q.push([nx,ny]);
+          }
+        }
+      }
+    }
+
+    return pixels;
+  }
+
+  function analyzeShape(pixels:Point[]):DetectedShape|null{
+
+    if(pixels.length<80) return null;
+
+    let minX=Infinity,maxX=0,minY=Infinity,maxY=0;
+
+    for(const p of pixels){
+      if(p.x<minX) minX=p.x;
+      if(p.x>maxX) maxX=p.x;
+      if(p.y<minY) minY=p.y;
+      if(p.y>maxY) maxY=p.y;
+    }
+
+    const w=maxX-minX;
+    const h=maxY-minY;
+
+    const center={x:minX+w/2,y:minY+h/2};
+    const area=pixels.length;
+
+    const boxArea=w*h;
+    const fillRatio=area/boxArea;
+
+    const aspect=w/h;
+
+    let type:DetectedShape["type"]="rectangle";
+
+    // Circle detection
+    if(aspect>0.85 && aspect<1.15 && fillRatio>0.65 && fillRatio<0.9){
+      type="circle";
+    }
+
+    // Triangle detection
+    else if(fillRatio<0.55){
+      type="triangle";
+    }
+
+    // Pentagon detection
+    else if(fillRatio>0.72 && fillRatio<0.9 && aspect>0.7 && aspect<1.3){
+      type="pentagon";
+    }
+
+    // Star detection
+    else if(fillRatio<0.75 && aspect>0.8 && aspect<1.2){
+      type="star";
+    }
 
     return {
-      shapes,
-      processingTime,
-      imageWidth: imageData.width,
-      imageHeight: imageData.height,
+      type,
+      confidence:0.9,
+      boundingBox:{
+        x:minX,
+        y:minY,
+        width:w,
+        height:h
+      },
+      center,
+      area
     };
   }
+
+  for(let y=0;y<height;y++){
+    for(let x=0;x<width;x++){
+
+      const idx=y*width+x;
+
+      if(binary[idx] && !visited[idx]){
+
+        const component=bfs(x,y);
+
+        const shape=analyzeShape(component);
+
+        if(shape) shapes.push(shape);
+      }
+    }
+  }
+
+  const processingTime=performance.now()-startTime;
+
+  return{
+    shapes,
+    processingTime,
+    imageWidth:width,
+    imageHeight:height
+  };
+}
 
   loadImage(file: File): Promise<ImageData> {
     return new Promise((resolve, reject) => {
